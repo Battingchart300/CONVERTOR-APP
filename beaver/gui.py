@@ -1,4 +1,4 @@
-"""Main local GUI window for CONVERTOR-APP (v0.8.0).
+"""Main local GUI window for CONVERTOR-APP (v0.8.1).
 
 One clear flow for ordinary users (v0.6.1): the "Konvertor" tab is
 just three steps — 1. pick a file, 2. pick what to make of it,
@@ -11,6 +11,8 @@ called them unnecessary on the main screen. The look stays
 the default dark + teal design, but Settings → Vzhľad lets
 the user pick another theme and always offers "Obnoviť
 predvolený vzhľad" to get the default back.
+In v0.8.1 PDF gained everything-out (TXT, DOCX, page images),
+split, merge (in the batch dialog) and embedded-image extraction.
 All GUI strings are Slovak, no jargon; errors are explained in
 plain words.
 
@@ -74,7 +76,12 @@ from .actions import (
     default_output_for,
     default_text_dir,
     default_text_filename,
+    extract_pdf_images,
+    merge_pdfs,
+    pdf_page_count,
+    pdf_pages_to_images,
     save_text_to_path,
+    split_pdf,
     text_to_pdf_path,
 )
 from .settings import default_settings, load_settings, save_settings
@@ -148,6 +155,10 @@ def _friendly_error(exc: Exception) -> str:
             "Súbor sa nepodarilo prečítať. Skús iný súbor, "
             "alebo skontroluj, či nie je poškodený."
         )
+    if isinstance(exc, ValueError) and (
+        "page selection" in text or "Page out of range" in text
+    ):
+        return "Zlý výber strán — skontroluj čísla strán (napr. 1-3, 5)."
     if isinstance(exc, FileNotFoundError):
         return "Súbor sa nenašiel. Možno bol medzitým presunutý alebo zmazaný."
     if isinstance(exc, PermissionError):
@@ -649,7 +660,7 @@ class BatchDialog(QDialog):
             if path.is_file():
                 grouped.setdefault(path.suffix.lower(), []).append(path)
         for suffix, files in sorted(grouped.items()):
-            actions = actions_for_file(files[0]) if files else []
+            actions = _batch_actions(files)
             box = QGroupBox(
                 f"{suffix or '(bez prípony)'} — {len(files)} súbor(ov)"
             )
@@ -673,10 +684,24 @@ class BatchDialog(QDialog):
         total_ok = 0
         total_fail = 0
         for files, combo in self._groups:
-            actions = actions_for_file(files[0])
+            actions = _batch_actions(files)
             if combo.currentIndex() < 0 or combo.currentIndex() >= len(actions):
                 continue
             _label, func = actions[combo.currentIndex()]
+            if func is merge_pdfs:
+                # One output for the whole group, in picked order.
+                try:
+                    output = merge_pdfs(
+                        files, output_dir=self._main._output_dir_value()
+                    )
+                except Exception as exc:
+                    self._main.log(f"Hromadne zlyhalo spájanie PDF: {exc}")
+                    total_fail += 1
+                else:
+                    self._main.log(f"Hromadne uložené: {output}")
+                    self._main._record_history(files[0].name, output)
+                    total_ok += 1
+                continue
             for path in files:
                 try:
                     output = self._main._execute_file_action(func, path)
@@ -684,8 +709,10 @@ class BatchDialog(QDialog):
                     self._main.log(f"Hromadne zlyhalo {path.name}: {exc}")
                     total_fail += 1
                 else:
-                    self._main.log(f"Hromadne uložené: {output}")
-                    self._main._record_history(path.name, output)
+                    outputs = [output] if isinstance(output, Path) else list(output)
+                    for item in outputs:
+                        self._main.log(f"Hromadne uložené: {item}")
+                        self._main._record_history(path.name, item)
                     total_ok += 1
         QMessageBox.information(
             self, "Hromadná konverzia hotová",
@@ -694,12 +721,119 @@ class BatchDialog(QDialog):
         self.accept()
 
 
+# Actions that return a list of files (v0.8.1): the Save dialog
+# makes no sense for them (many outputs), so _execute_with_output
+# runs them straight to the output folder instead.
+_MULTI_OUTPUT_ACTIONS = frozenset({pdf_pages_to_images, split_pdf, extract_pdf_images})
+
+
+def _batch_actions(files: list[Path]) -> list:
+    """Actions for one batch group (v0.8.1).
+
+    Same as actions_for_file(), plus "Spojiť PDF" for PDF groups
+    of 2+ files — merge needs several inputs, so it only exists
+    here, never in the single-file flow.
+    """
+    if not files:
+        return []
+    actions = actions_for_file(files[0])
+    if files[0].suffix.lower() == ".pdf" and len(files) >= 2:
+        actions = actions + [("Spojiť PDF", merge_pdfs)]
+    return actions
+
+
+class PdfPagesDialog(QDialog):
+    """Choose format + pages for PDF -> images (v0.8.1).
+
+    ``image_format`` is "png" or "jpg"; ``pages`` is None (all
+    pages) or the typed selection ("1-3, 5"). Cancelled -> None
+    (the caller gets None from _prompt_action_options).
+    """
+
+    def __init__(self, parent, page_count: int):
+        super().__init__(parent)
+        self.setWindowTitle("PDF → obrázky")
+        self.setMinimumWidth(340)
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel(f"PDF má {page_count} strán."))
+        layout.addWidget(QLabel("Formát:"))
+        self._png = QRadioButton("PNG")
+        self._jpg = QRadioButton("JPG")
+        self._png.setChecked(True)
+        fmt_row = QHBoxLayout()
+        fmt_row.addWidget(self._png)
+        fmt_row.addWidget(self._jpg)
+        fmt_row.addStretch(1)
+        layout.addLayout(fmt_row)
+        layout.addWidget(QLabel("Strany (prázdne = všetky, napr. 1-3, 5):"))
+        self._pages = QLineEdit()
+        self._pages.setPlaceholderText("všetky")
+        layout.addWidget(self._pages)
+        ok = QPushButton("OK")
+        ok.clicked.connect(self.accept)
+        cancel = QPushButton("Zrušiť")
+        cancel.clicked.connect(self.reject)
+        row = QHBoxLayout()
+        row.addWidget(ok)
+        row.addWidget(cancel)
+        layout.addLayout(row)
+        self.image_format = "png"
+        self.pages = None
+
+    def accept(self) -> None:
+        self.image_format = "jpg" if self._jpg.isChecked() else "png"
+        text = self._pages.text().strip()
+        self.pages = text or None
+        super().accept()
+
+
+class PdfSplitDialog(QDialog):
+    """Choose how to split a PDF (v0.8.1).
+
+    ``per_page`` True = one file per selected page; False = the
+    selected pages in one file. ``pages`` is None (all pages)
+    or the typed selection ("1-3, 5").
+    """
+
+    def __init__(self, parent, page_count: int):
+        super().__init__(parent)
+        self.setWindowTitle("Rozdeliť PDF")
+        self.setMinimumWidth(340)
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel(f"PDF má {page_count} strán."))
+        self._each = QRadioButton("Každá vybraná strana zvlášť")
+        self._one = QRadioButton("Vybrané strany do jedného súboru")
+        self._each.setChecked(True)
+        layout.addWidget(self._each)
+        layout.addWidget(self._one)
+        layout.addWidget(QLabel("Rozsah (prázdny = všetky strany, napr. 1-3, 5):"))
+        self._pages = QLineEdit()
+        self._pages.setPlaceholderText("všetky")
+        layout.addWidget(self._pages)
+        ok = QPushButton("OK")
+        ok.clicked.connect(self.accept)
+        cancel = QPushButton("Zrušiť")
+        cancel.clicked.connect(self.reject)
+        row = QHBoxLayout()
+        row.addWidget(ok)
+        row.addWidget(cancel)
+        layout.addLayout(row)
+        self.per_page = True
+        self.pages = None
+
+    def accept(self) -> None:
+        self.per_page = self._each.isChecked()
+        text = self._pages.text().strip()
+        self.pages = text or None
+        super().accept()
+
+
 class MainWindow(QMainWindow):
     """Local control panel: file conversions + text + log."""
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("CONVERTOR-APP v0.8.0")
+        self.setWindowTitle("CONVERTOR-APP v0.8.1")
         self.setMinimumSize(720, 700)
         self.setAcceptDrops(True)
         self._file: Path | None = None
@@ -730,7 +864,7 @@ class MainWindow(QMainWindow):
         subtitle.setObjectName("subtitle")
         title_box.addWidget(title)
         title_box.addWidget(subtitle)
-        version_badge = QLabel("v0.8.0")
+        version_badge = QLabel("v0.8.1")
         version_badge.setObjectName("versionBadge")
         self._update_notice = QPushButton("Aktualizácia k dispozícii")
         self._update_notice.setVisible(False)
@@ -872,9 +1006,15 @@ class MainWindow(QMainWindow):
         # (v0.8: karta "Log a história" je preč z hlavného okna —
         # log a história žijú v Nastaveniach, len na čítanie.)
 
+        # (v0.8.1) malý podpis dole — len text, nikam nevedie.
+        credit = QLabel("Made by PTS6845 — https://battingchart300.github.io")
+        credit.setObjectName("creditLabel")
+        credit.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(credit)
+
         self.setCentralWidget(root)
         self._apply_settings_to_controls()
-        self.log("CONVERTOR-APP v0.8.0 pripravená. Pretiahni súbor a klikni na Konvertovať.")
+        self.log("CONVERTOR-APP v0.8.1 pripravená. Pretiahni súbor a klikni na Konvertovať.")
         if self._settings.get("show_widget_on_start"):
             self._toggle_widget()
         # Automatic update check (v0.5): after the window shows,
@@ -1151,7 +1291,33 @@ class MainWindow(QMainWindow):
                 return {"compress_quality": 70}
         return {}
 
-    def _execute_file_action(self, func, target_file: Path) -> Path:
+    def _prompt_action_options(self, func, target_file) -> dict | None:
+        """Per-run options for PDF actions (v0.8.1); {} otherwise.
+
+        Opens the small option dialog for PDF -> images and
+        split. Returns None when the user cancels — the caller
+        then does nothing. A bad page count (unreadable PDF)
+        is reported here, not in the dialog.
+        """
+        if func not in (pdf_pages_to_images, split_pdf):
+            return {}
+        try:
+            count = pdf_page_count(target_file)
+        except Exception as exc:
+            self.log(f"ZLYHALO {target_file.name}: {exc}")
+            QMessageBox.warning(self, "Nepodarilo sa", _friendly_error(exc))
+            return None
+        if func is pdf_pages_to_images:
+            dialog = PdfPagesDialog(self, count)
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return None
+            return {"pages": dialog.pages, "image_format": dialog.image_format}
+        dialog = PdfSplitDialog(self, count)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return None
+        return {"pages": dialog.pages, "per_page": dialog.per_page}
+
+    def _execute_file_action(self, func, target_file: Path, extra_kwargs=None):
         """Run one file action, no dialogs, no message boxes.
 
         Used by the batch flow (and by the single-file flow when
@@ -1159,16 +1325,23 @@ class MainWindow(QMainWindow):
         folder setting and the image quality settings; the
         per-file Save dialog is deliberately not shown here.
         """
+        kwargs = dict(self._action_kwargs(func))
+        kwargs.update(extra_kwargs or {})
         output_dir = self._output_dir_value()
-        return func(target_file, output_dir=output_dir, **self._action_kwargs(func))
+        return func(target_file, output_dir=output_dir, **kwargs)
 
-    def _execute_with_output(self, func, target_file) -> Path | None:
+    def _execute_with_output(self, func, target_file, extra_kwargs=None):
         """Run one action, honouring the 'ask for output file' setting.
 
-        Returns the output path, or None if the user cancelled the
+        Returns the output path (or a list of them for the v0.8.1
+        multi-file actions), or None if the user cancelled the
         Save dialog. Raises on failure — the caller shows a
         friendly message, the technical detail stays in the log.
+        Multi-file actions skip the Save dialog entirely: one
+        dialog cannot pick many output files.
         """
+        if func in _MULTI_OUTPUT_ACTIONS:
+            return self._execute_file_action(func, target_file, extra_kwargs)
         if self._settings.get("ask_output_file"):
             proposed = default_output_for(
                 target_file, func, output_dir=self._output_dir_value()
@@ -1183,11 +1356,43 @@ class MainWindow(QMainWindow):
             if not chosen:
                 self.log("Ukladanie výstupu zrušené.")
                 return None
+            kwargs = dict(self._action_kwargs(func))
+            kwargs.update(extra_kwargs or {})
             return func(
                 target_file, output_path=Path(chosen),
-                **self._action_kwargs(func),
+                **kwargs,
             )
-        return self._execute_file_action(func, target_file)
+        return self._execute_file_action(func, target_file, extra_kwargs)
+
+    def _finish_outputs(self, source_name: str, outputs) -> list[Path]:
+        """Log + history + result line for one action's outputs.
+
+        ``outputs`` is one Path or a list of them (v0.8.1
+        multi-file actions). The first output becomes the
+        "last output" for the Open-folder button. An empty list
+        (e.g. a PDF with no embedded images) is a success with
+        nothing found, not an error.
+        """
+        if isinstance(outputs, Path):
+            outputs = [outputs]
+        outputs = list(outputs)
+        if not outputs:
+            self.log(f"Uložené: nič — {source_name} nemá žiadne výstupy.")
+            self._show_result(True, "Hotovo! Nič sa nenašlo (napr. PDF bez obrázkov).")
+            self._open_folder_button.setVisible(False)
+            return outputs
+        for output in outputs:
+            self.log(f"Uložené: {output}")
+            self._record_history(source_name, output)
+        if len(outputs) == 1:
+            self._show_result(True, f"Hotovo! Nový súbor: {outputs[0].name}")
+        else:
+            shown = ", ".join(o.name for o in outputs[:2])
+            extra = f" a {len(outputs) - 2} ďalšie" if len(outputs) > 2 else ""
+            self._show_result(
+                True, f"Hotovo! {len(outputs)} nových súborov: {shown}{extra}"
+            )
+        return outputs
 
     def _run_file_action(self, func, file_path=None) -> None:
         """Run a file action, respecting the Output settings.
@@ -1203,19 +1408,30 @@ class MainWindow(QMainWindow):
             self.log("Žiadny súbor vybratý — najprv vyber súbor.")
             QMessageBox.warning(self, "Žiadny súbor", "Najprv vyber súbor.")
             return
+        options = self._prompt_action_options(func, target_file)
+        if options is None:
+            return
         try:
-            output = self._execute_with_output(func, target_file)
+            output = self._execute_with_output(func, target_file, options)
         except Exception as exc:
             self.log(f"ZLYHALO {target_file.name}: {exc}")
             QMessageBox.warning(self, "Nepodarilo sa", _friendly_error(exc))
             return
         if output is None:
             return
-        self.log(f"Uložené: {output}")
-        self._record_history(target_file.name, output)
-        QMessageBox.information(
-            self, "Hotovo", f"Nový súbor je uložený:\n{output.name}"
-        )
+        outputs = self._finish_outputs(target_file.name, output)
+        if not outputs:
+            QMessageBox.information(
+                self, "Hotovo", "Nič sa nenašlo (napr. PDF bez obrázkov)."
+            )
+        elif len(outputs) == 1:
+            QMessageBox.information(
+                self, "Hotovo", f"Nový súbor je uložený:\n{outputs[0].name}"
+            )
+        else:
+            QMessageBox.information(
+                self, "Hotovo", f"Uložených {len(outputs)} nových súborov."
+            )
 
     def _selected_action(self):
         """The action chosen by the step-2 radio button, or None."""
@@ -1233,17 +1449,18 @@ class MainWindow(QMainWindow):
         func = self._selected_action()
         if self._file is None or func is None:
             return
+        options = self._prompt_action_options(func, self._file)
+        if options is None:
+            return
         self._convert_button.setEnabled(False)
         try:
-            output = self._execute_with_output(func, self._file)
+            output = self._execute_with_output(func, self._file, options)
         except Exception as exc:
             self.log(f"ZLYHALO {self._file.name}: {exc}")
             self._show_result(False, _friendly_error(exc))
         else:
             if output is not None:
-                self.log(f"Uložené: {output}")
-                self._record_history(self._file.name, output)
-                self._show_result(True, f"Hotovo! Nový súbor: {output.name}")
+                self._finish_outputs(self._file.name, output)
         finally:
             self._convert_button.setEnabled(True)
 

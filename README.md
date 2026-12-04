@@ -1,4 +1,4 @@
-# CONVERTOR-APP — v0.8.0
+# CONVERTOR-APP — v0.8.1
 
 Local desktop file converter for Windows. Pick a file, get only the conversions that fit it, and save a new file — the original is never overwritten.
 
@@ -23,7 +23,7 @@ Najjednoduchšie: stiahni **CONVERTOR-APP.exe** z [Releases](https://github.com/
 | Input | Output |
 |---|---|
 | Image (PNG / JPG / WEBP) | PNG, JPG, WEBP, compress, strip metadata (EXIF/GPS), white background, image → PDF |
-| PDF | → Markdown (text, one section per page) |
+| PDF | → Markdown (text, one section per page), → TXT, → Word (.docx), → images (PNG / JPG, page selection), split, merge, extract embedded images |
 | Word (.docx) | → Markdown, → PDF |
 | Excel (.xlsx) | → Markdown, → CSV (first sheet), → PDF |
 | PowerPoint (.pptx) | → Markdown, → PDF (slide text only) |

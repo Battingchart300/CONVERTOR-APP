@@ -121,6 +121,7 @@ def stylesheet_for(name: str) -> str:
 QMainWindow, QWidget {{ background-color: {p['bg']}; color: {p['text']}; font-size: 13px; }}
 QLabel#appTitle {{ font-size: 20px; font-weight: bold; }}
 QLabel#subtitle {{ color: {p['muted']}; font-size: 12px; }}
+QLabel#creditLabel {{ color: {p['muted']}; font-size: 11px; }}
 QLabel#versionBadge {{ background-color: {p['card']}; color: {p['accent']}; border: 1px solid {p['border']}; border-radius: 10px; padding: 2px 8px; font-weight: bold; }}
 QLabel#formatChip {{ background-color: {p['card']}; color: {p['muted']}; border: 1px solid {p['border']}; border-radius: 8px; padding: 2px 7px; font-size: 11px; }}
 QLabel#fileInfo {{ color: {p['text']}; }}

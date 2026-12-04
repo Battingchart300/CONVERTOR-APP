@@ -2,6 +2,16 @@
 
 Full version history, moved here from README.md on 2026-11-08 so the README stays short and portfolio-ready. Nothing below was rewritten — it is the v0.5.2 README as it stood.
 
+## v0.8.1 — všetko von z PDF + rozdelenie, spojenie a obrázky
+
+Tri nové veci, všetky len z PDF: (1) všetko von z PDF — PDF → TXT,
+PDF → DOCX a strany PDF → PNG/JPG s výberom strán; (2) rozdelenie
+PDF na strany alebo na vybraný rozsah a spojenie viacerých PDF do
+jedného (spájanie je v Hromadnej konverzii); (3) vytiahnutie
+vložených obrázkov z PDF. Skenované PDF bez textu dávajú (takmer)
+prázdny text aj v TXT/DOCX — OCR tu nie je. Plus malý podpis
+„Made by PTS6845" dole v hlavnom okne.
+
 ## v0.8.0 — Log preč z hlavnej obrazovky + vlastný vzhľad
 
 Prvý reálny používateľ (kamarát, 4/5) povedal dve veci a obe

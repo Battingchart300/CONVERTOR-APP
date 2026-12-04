@@ -533,6 +533,270 @@ def pdf_to_md(
     return target
 
 
+# ---------------------------------------------------------------------------
+# Everything out of PDF (v0.8.1): PDF -> TXT, PDF -> DOCX, PDF pages ->
+# images, split, merge, extract embedded images. All local, same
+# never-overwrite rule. Honest limitation, same as PDF -> MD:
+# scanned/image-only PDFs have no extractable text, so PDF -> TXT
+# and PDF -> DOCX on those yield (nearly) empty output.
+# ---------------------------------------------------------------------------
+
+
+def _open_pdf(source: Path):
+    """Open a PDF with PyMuPDF, or raise ValueError (same as pdf_to_md)."""
+    try:
+        import pymupdf
+    except ImportError:
+        import fitz as pymupdf  # type: ignore[no-redef]
+    try:
+        return pymupdf.open(source)
+    except Exception as exc:
+        raise ValueError(f"Not a readable PDF file: {source.name}") from exc
+
+
+def pdf_page_count(source: str | os.PathLike) -> int:
+    """Number of pages in a PDF (for the GUI option dialogs)."""
+    doc = _open_pdf(Path(source))
+    with doc:
+        return len(doc)
+
+
+def _parse_page_spec(spec, page_count: int) -> list[int]:
+    """Parse a page selection into sorted 0-based page indices.
+
+    ``spec`` is None or "" for all pages, or text like "1-3, 5"
+    (1-based, commas and dashes, spaces allowed). Out-of-range
+    or malformed input raises ValueError — the GUI shows the
+    message in plain words.
+    """
+    if spec is None or (isinstance(spec, str) and not spec.strip()):
+        return list(range(page_count))
+    if isinstance(spec, (list, tuple)):
+        chosen = [int(p) for p in spec]
+    else:
+        chosen = []
+        for part in str(spec).split(","):
+            part = part.strip()
+            if not part:
+                continue
+            if "-" in part:
+                start, _, end = part.partition("-")
+                try:
+                    first, last = int(start), int(end)
+                except ValueError as exc:
+                    raise ValueError(f"Invalid page selection: {spec!r}") from exc
+                if first < 1 or last < first:
+                    raise ValueError(f"Invalid page selection: {spec!r}")
+                chosen.extend(range(first, last + 1))
+            else:
+                try:
+                    chosen.append(int(part))
+                except ValueError as exc:
+                    raise ValueError(f"Invalid page selection: {spec!r}") from exc
+    if not chosen:
+        raise ValueError(f"Invalid page selection: {spec!r}")
+    bad = [p for p in chosen if p < 1 or p > page_count]
+    if bad:
+        raise ValueError(
+            f"Page out of range (PDF has {page_count} pages): {bad[0]}"
+        )
+    return sorted({p - 1 for p in chosen})
+
+
+def pdf_to_txt(
+    source: str | os.PathLike, output_dir=None, output_path=None
+) -> Path:
+    """Extract a PDF's text into a plain text file, next to it."""
+    original = Path(source)
+    doc = _open_pdf(original)
+    parts = []
+    with doc:
+        for index, page in enumerate(doc, start=1):
+            text = page.get_text().strip()
+            parts.append(
+                f"--- Page {index} ---\n\n{text}\n" if text else f"--- Page {index} ---\n"
+            )
+    target = _resolve_target(original, "_converted", "txt", output_dir, output_path)
+    target.write_text("\n".join(parts), encoding="utf-8")
+    return target
+
+
+def pdf_to_docx(
+    source: str | os.PathLike, output_dir=None, output_path=None
+) -> Path:
+    """Extract a PDF's text into a Word (.docx) file, next to it.
+
+    One paragraph per source line; the document title is the
+    file name. Images and exact layout are NOT preserved —
+    same honest limit as every other text conversion here.
+    """
+    from docx import Document
+
+    original = Path(source)
+    doc = _open_pdf(original)
+    document = Document()
+    document.add_heading(original.stem, level=1)
+    with doc:
+        for page in doc:
+            for line in page.get_text().splitlines():
+                if line.strip():
+                    document.add_paragraph(line)
+    target = _resolve_target(original, "_converted", "docx", output_dir, output_path)
+    document.save(target)
+    return target
+
+
+def pdf_pages_to_images(
+    source: str | os.PathLike, output_dir=None, output_path=None,
+    pages=None, image_format="png", dpi=150,
+) -> list[Path]:
+    """Render selected PDF pages to PNG or JPG images.
+
+    ``pages`` is None (all pages) or a selection like "1-3, 5".
+    ``image_format`` is "png" or "jpg". One file per page, named
+    ``<stem>_strana_<n>.png``. A single ``output_path`` is only
+    used when exactly one page is rendered.
+    """
+    try:
+        import pymupdf
+    except ImportError:
+        import fitz as pymupdf  # type: ignore[no-redef]
+    from io import BytesIO
+
+    original = Path(source)
+    fmt = str(image_format).lower().lstrip(".")
+    if fmt not in ("png", "jpg"):
+        raise ValueError(f"Unsupported image format: {image_format!r} (png/jpg)")
+    try:
+        scale = max(0.5, min(float(dpi), 300.0)) / 72.0
+    except (TypeError, ValueError):
+        scale = 150.0 / 72.0
+    doc = _open_pdf(original)
+    outputs: list[Path] = []
+    with doc:
+        selected = _parse_page_spec(pages, len(doc))
+        for index in selected:
+            pix = doc[index].get_pixmap(matrix=pymupdf.Matrix(scale, scale))
+            image = Image.open(BytesIO(pix.tobytes("png")))
+            if len(selected) == 1 and output_path is not None:
+                target = _resolve_target(
+                    original, f"_strana_{index + 1}", fmt, output_dir, output_path
+                )
+            else:
+                target = _unique_output(
+                    original, f"_strana_{index + 1}", fmt, output_dir=output_dir
+                )
+            if fmt == "jpg":
+                image.convert("RGB").save(target, format="JPEG", quality=92)
+            else:
+                image.save(target, format="PNG")
+            outputs.append(target)
+    return outputs
+
+
+def split_pdf(
+    source: str | os.PathLike, output_dir=None, output_path=None,
+    pages=None, per_page=True,
+) -> list[Path]:
+    """Split a PDF into several PDFs.
+
+    ``per_page=True`` (default): one file per page, named
+    ``<stem>_strana_<n>.pdf``. ``per_page=False``: one file with
+    the selected pages (``pages`` like "1-3, 5", all pages if
+    None), named ``<stem>_strany.pdf``. A single ``output_path``
+    is only used when the result is one file.
+    """
+    try:
+        import pymupdf
+    except ImportError:
+        import fitz as pymupdf  # type: ignore[no-redef]
+    original = Path(source)
+    doc = _open_pdf(original)
+    outputs: list[Path] = []
+    with doc:
+        selected = _parse_page_spec(pages, len(doc))
+        if per_page:
+            for index in selected:
+                part = pymupdf.open()
+                part.insert_pdf(doc, from_page=index, to_page=index)
+                target = _unique_output(
+                    original, f"_strana_{index + 1}", "pdf", output_dir=output_dir
+                )
+                part.save(target)
+                part.close()
+                outputs.append(target)
+        else:
+            part = pymupdf.open()
+            for index in selected:
+                part.insert_pdf(doc, from_page=index, to_page=index)
+            target = _resolve_target(
+                original, "_strany", "pdf", output_dir, output_path
+            )
+            part.save(target)
+            part.close()
+            outputs.append(target)
+    return outputs
+
+
+def extract_pdf_images(
+    source: str | os.PathLike, output_dir=None, output_path=None,
+) -> list[Path]:
+    """Save every embedded image of a PDF as its own file.
+
+    Files are named ``<stem>_obrazok_<strana>_<n>.<ext>`` (the
+    extension is the image's real format). Returns [] when the
+    PDF has no embedded images — a scanned PDF's page picture
+    is one big image per page, not the pictures inside it.
+    """
+    original = Path(source)
+    doc = _open_pdf(original)
+    outputs: list[Path] = []
+    with doc:
+        for page_index, page in enumerate(doc, start=1):
+            for image_index, image in enumerate(page.get_images(full=True), start=1):
+                try:
+                    data = doc.extract_image(image[0])
+                except Exception:
+                    continue
+                extension = (data.get("ext") or "png").lower()
+                target = _unique_output(
+                    original, f"_obrazok_{page_index}_{image_index}",
+                    extension, output_dir=output_dir,
+                )
+                target.write_bytes(data["image"])
+                outputs.append(target)
+    return outputs
+
+
+def merge_pdfs(sources, output_dir=None, output_path=None) -> Path:
+    """Merge several PDFs into one, in the given order.
+
+    The output is named after the first file (``<stem>_spojene.pdf``)
+    and saved next to it by default. At least two PDFs are needed.
+    """
+    files = [Path(s) for s in sources]
+    if len(files) < 2:
+        raise ValueError("Merging needs at least 2 PDF files.")
+    try:
+        import pymupdf
+    except ImportError:
+        import fitz as pymupdf  # type: ignore[no-redef]
+    merged = pymupdf.open()
+    try:
+        for source in files:
+            doc = _open_pdf(source)
+            with doc:
+                merged.insert_pdf(doc)
+    except Exception:
+        merged.close()
+        raise
+    first = files[0]
+    target = _resolve_target(first, "_spojene", "pdf", output_dir, output_path)
+    merged.save(target)
+    merged.close()
+    return target
+
+
 def _docx_paragraphs(source: Path) -> list[tuple[str, str]]:
     """Return (style, text) for each non-empty Word paragraph."""
     from docx import Document
@@ -1284,9 +1548,16 @@ MD_ACTIONS = [
     ("MD → HTML", md_to_html),
 ]
 
-# PDF files: one headline action.
+# PDF files: one headline action (v0.2), everything out of PDF (v0.8.1).
+# Merge is NOT here — it needs several files, so it lives in the
+# batch dialog (gui.py) for PDF groups of 2+ files.
 PDF_ACTIONS = [
     ("PDF → MD", pdf_to_md),
+    ("PDF → TXT", pdf_to_txt),
+    ("PDF → DOCX", pdf_to_docx),
+    ("PDF → obrázky", pdf_pages_to_images),
+    ("Rozdeliť PDF", split_pdf),
+    ("Vytiahnuť obrázky z PDF", extract_pdf_images),
 ]
 
 # Word files: the two headline actions.
@@ -1354,6 +1625,12 @@ ACTION_DESCRIPTIONS = {
     md_to_txt: "Prevedie Markdown na čistý text",
     md_to_html: "Prevedie Markdown do HTML stránky",
     pdf_to_md: "Vytiahne text z PDF do Markdownu",
+    pdf_to_txt: "Vytiahne text z PDF do TXT",
+    pdf_to_docx: "Vytiahne text z PDF do Wordu (.docx)",
+    pdf_pages_to_images: "Prevedie strany PDF na obrázky PNG / JPG",
+    split_pdf: "Rozdelí PDF na strany alebo na vybraný rozsah",
+    extract_pdf_images: "Vytiahne vložené obrázky z PDF",
+    merge_pdfs: "Spojí viac PDF do jedného",
     docx_to_md: "Vytiahne text z Wordu do Markdownu",
     docx_to_pdf: "Prevedie Word do PDF (len text)",
     odt_to_md: "Vytiahne text z LibreOffice Writer do Markdownu",
@@ -1428,6 +1705,8 @@ _ACTION_OUTPUT = {
     md_to_txt: ("_converted", "txt"),
     md_to_html: ("_converted", "html"),
     pdf_to_md: ("_converted", "md"),
+    pdf_to_txt: ("_converted", "txt"),
+    pdf_to_docx: ("_converted", "docx"),
     docx_to_md: ("_converted", "md"),
     docx_to_pdf: ("_converted", "pdf"),
     odt_to_md: ("_converted", "md"),
