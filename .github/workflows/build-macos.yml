@@ -1,0 +1,71 @@
+# CONVERTOR-APP — macOS .app build (v0.8.1)
+#
+# Builds a CONVERTOR-APP.app bundle with PyInstaller on
+# macos-latest (Apple Silicon). The bundle is zipped with ditto
+# (preserves symlinks inside the .app) as CONVERTOR-APP-macos.zip.
+# A tagged push (v0.8.1, v0.8.2, ...) attaches the .zip to the
+# GitHub Release next to the Windows .exe, so a Mac user just
+# downloads one file — no Python, no Terminal. Manual runs and
+# pull requests only build and upload the .zip as a workflow
+# artifact (no release).
+#
+# Unsigned, not notarized: macOS Gatekeeper blocks the first
+# launch with a warning; the user allows it once in
+# System Settings -> Privacy & Security -> Open Anyway
+# (Sequoia and later) or Control-click -> Open (Sonoma and
+# earlier). No Apple Developer account is needed for this.
+name: Build macOS .app
+
+on:
+  push:
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller
+
+      - name: Build .app (PyInstaller, windowed)
+        run: pyinstaller --clean --noconfirm CONVERTOR-APP-macos.spec
+
+      - name: Check the .app exists
+        run: |
+          test -d dist/CONVERTOR-APP.app || (echo "dist/CONVERTOR-APP.app was not built" && exit 1)
+          du -sh dist/CONVERTOR-APP.app
+
+      - name: Zip the .app (ditto keeps bundle symlinks intact)
+        run: ditto -c -k --sequesterRsrc --keepParent dist/CONVERTOR-APP.app CONVERTOR-APP-macos.zip
+
+      - name: Upload .zip as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CONVERTOR-APP-macos
+          path: CONVERTOR-APP-macos.zip
+
+      - name: Attach .zip to the GitHub Release (tags only)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: CONVERTOR-APP-macos.zip
+          generate_release_notes: true
