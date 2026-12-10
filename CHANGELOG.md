@@ -2,6 +2,36 @@
 
 Full version history, moved here from README.md on 2026-11-08 so the README stays short and portfolio-ready. Nothing below was rewritten — it is the v0.5.2 README as it stood.
 
+## v0.8.3 (plánované)
+
+Vodoznak len ako opt-in: defaultne VYPNUTÝ, do PNG ani iného obrázka sa nikdy nepridáva sám. Pri konverzii obrázka sa appka spýta, či s vodoznakom alebo bez, alebo sa to nastaví prepínačom v Nastaveniach. (Rozhodnutie 9.12.2026.)
+
+## v0.8.2 — .exe sa aktualizuje sám, na mieste
+
+Oprava hláseného problému: v .exe verzii tlačidlo Aktualizovať
+vždy písalo „Nie je git repozitár", pretože kontrola
+aktualizácií poznala len `git pull` a .exe žiadny `.git`
+priečinok nemá. Nový modul `beaver/exe_update.py` (len
+stdlib): zamrznutý .exe kontroluje GitHub Releases API
+(bez gitu), a ak je novšia verzia, stiahne nový
+`CONVERTOR-APP.exe` do dočasného súboru
+`CONVERTOR-APP.update` v tom istom priečinku a pomocný
+`.bat` ho po zatvorení appky presunie cez pôvodný .exe
+(rovnaký priečinok, rovnaký názov) a nový .exe spustí.
+Žiadny druhý .exe nezostane, dočasný súbor aj pomocník
+sa zmažú sami, nič iné sa nevymazáva a nastavenia sa
+vôbec netknú — súbor nastavení žije mimo appky
+(`~/.convertor-app/settings.json`) a update ho ani
+nečíta. Sťahovanie beží vo vlákne, takže okno pri
+130 MB nezamrzne; pri zlyhaní sťahovania starý .exe
+ostane nedotknutý a appka beží ďalej. Spustenie zo
+zdrojového kódu / git klonu sa nemení: tam update
+stále robí `git pull` ako doteraz.
+
+V tejto verzii je LEN táto oprava — plánované obrázkové
+veci (obrázková matica, zmena veľkosti, vodoznak) v nej
+ešte nie sú.
+
 ## v0.8.1 — všetko von z PDF + rozdelenie, spojenie a obrázky
 
 Tri nové veci, všetky len z PDF: (1) všetko von z PDF — PDF → TXT,

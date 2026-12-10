@@ -1,4 +1,4 @@
-# CONVERTOR-APP — v0.8.1
+# CONVERTOR-APP — v0.8.2
 
 Local desktop file converter for Windows. Pick a file, get only the conversions that fit it, and save a new file — the original is never overwritten.
 
@@ -31,7 +31,7 @@ Najjednoduchšie: stiahni **CONVERTOR-APP.exe** z [Releases](https://github.com/
 | LibreOffice (.odt / .ods / .odp) | → Markdown, → PDF / CSV |
 | Pasted text | Save as .md / .txt / .pdf, or copy to clipboard |
 
-Plus: batch conversion (many files, grouped by type), session history, configurable output folder, and an update check that restarts the app itself after a successful update (v0.5.2).
+Plus: batch conversion (many files, grouped by type), session history, configurable output folder, and an update check that restarts the app itself after a successful update (v0.5.2). The .exe updates itself in place (v0.8.2): it downloads the new version and swaps it over the same .exe file — no second .exe, nothing deleted, settings untouched. The Python/git run still updates with `git pull`.
 
 ## Three ways to use it
 
@@ -65,6 +65,7 @@ beaver/
   widget.py           floating widget + ring menu
   settings.py         user settings (stdlib only, safe fallback)
   update_check.py     update check + auto-restart after update
+  exe_update.py       .exe self-update in place (GitHub Releases, no git)
 ```
 
 ## Honest limitations

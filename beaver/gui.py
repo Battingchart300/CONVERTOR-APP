@@ -1,4 +1,4 @@
-"""Main local GUI window for CONVERTOR-APP (v0.8.1).
+"""Main local GUI window for CONVERTOR-APP (v0.8.2).
 
 One clear flow for ordinary users (v0.6.1): the "Konvertor" tab is
 just three steps — 1. pick a file, 2. pick what to make of it,
@@ -13,6 +13,11 @@ the user pick another theme and always offers "Obnoviť
 predvolený vzhľad" to get the default back.
 In v0.8.1 PDF gained everything-out (TXT, DOCX, page images),
 split, merge (in the batch dialog) and embedded-image extraction.
+In v0.8.2 the frozen .exe updates itself in place (GitHub
+Releases, no git): the new .exe is downloaded to a temp file,
+then a helper swaps it over the same .exe and restarts it —
+no second .exe left behind, nothing deleted, settings untouched.
+The Python/clone run still updates with git pull, as before.
 All GUI strings are Slovak, no jargon; errors are explained in
 plain words.
 
@@ -32,18 +37,21 @@ Conversions (only the actions that fit the picked file), Output
 settings in the Settings dialog, Drop window (auto-ask dialog),
 Batch conversion, Text paste, Floating widget toggle, automatic
 startup update check + manual check in Settings, auto-restart
-after a successful update.
+after a successful update. In v0.8.2 the frozen .exe checks
+GitHub Releases instead of git (see ``exe_update.py``); the
+Python/clone run still uses git pull exactly as before.
 
 Everything runs locally. No upload, no account, no keys, no network.
 """
 
 from __future__ import annotations
 
+import os
 import sys
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtCore import Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
@@ -91,6 +99,13 @@ from .themes import (
     stylesheet_for,
     theme_label,
     theme_names,
+)
+from .exe_update import (
+    check_exe_update,
+    cleanup_staged,
+    download_exe_update,
+    is_frozen,
+    schedule_exe_restart,
 )
 from .update_check import check_update, local_version, run_update, spawn_restart
 from .widget import FloatingWidget, TextDialog
@@ -311,6 +326,32 @@ class DropWindow(QWidget):
         self._main._run_file_action(dialog.chosen, file_path=path)
 
 
+class _ExeDownloadThread(QThread):
+    """Download the new .exe off the GUI thread (v0.8.2).
+
+    A 130 MB download must never freeze the window, so the
+    download runs here and only reports back: ``progress`` in
+    percent, ``finished`` with the ``download_exe_update()``
+    result dict. The thread never touches the GUI itself.
+    """
+
+    finished = Signal(dict)
+    progress = Signal(int)
+
+    def __init__(self, download_url: str, expected_size=None, parent=None):
+        super().__init__(parent)
+        self._download_url = download_url
+        self._expected_size = expected_size
+
+    def run(self) -> None:
+        result = download_exe_update(
+            self._download_url,
+            expected_size=self._expected_size,
+            progress_callback=self.progress.emit,
+        )
+        self.finished.emit(result)
+
+
 class SettingsDialog(QDialog):
     """Settings dialog, opened from the gear button in the top row.
 
@@ -338,6 +379,10 @@ class SettingsDialog(QDialog):
         self.settings = dict(settings)
         self._log_lines = list(log_lines or [])
         self._history_entries = list(history_entries or [])
+        # Frozen .exe (v0.8.2): download URL + size from the last
+        # check, so Aktualizovať knows what to download. Git runs
+        # do not use this — they pull from origin/main.
+        self._exe_update_info: dict | None = None
         layout = QVBoxLayout(self)
 
         # --- Output ------------------------------------------------
@@ -515,8 +560,23 @@ class SettingsDialog(QDialog):
 
         Version numbers only, never commit SHAs (v0.5.1): the SHAs
         in the check result are for the internal comparison only.
+        Frozen .exe (v0.8.2): the check goes to GitHub Releases,
+        not git — the .exe has no .git folder. Git runs use the
+        git check exactly as before.
         """
-        result = check_update()
+        if is_frozen():
+            result = check_exe_update()
+            self._exe_update_info = (
+                {
+                    "download_url": result.get("download_url"),
+                    "asset_size": result.get("asset_size"),
+                }
+                if result["status"] == "available"
+                else None
+            )
+        else:
+            result = check_update()
+            self._exe_update_info = None
         shown_local = result.get("local_version") or local_version() or "?"
         if result["status"] == "up_to_date":
             self._update_status.setText(
@@ -535,16 +595,41 @@ class SettingsDialog(QDialog):
         self._update_button.setEnabled(result["status"] == "available")
 
     def _run_update(self) -> None:
-        """Pull from origin/main, then auto-restart on success (v0.5.2).
+        """Update, then auto-restart on success.
 
-        Success: show "Aktualizácia stiahnutá, reštartujem…",
-        spawn the new process and quit the old one via the main
-        window's schedule_restart_after_update() — the ~500 ms
-        delay keeps the status visible. Failure: no restart, no
-        quit, the app keeps running on the old version. If the
-        main.py path cannot be resolved, fall back to the old
-        manual-restart message instead of quitting.
+        Frozen .exe (v0.8.2): the new .exe downloads in a worker
+        thread (the window must not freeze) and a helper swaps it
+        over the same .exe — the main window does the restart.
+        Git run (v0.5.2): pull from origin/main, then auto-restart
+        via the main window's schedule_restart_after_update() — the
+        ~500 ms delay keeps the status visible. Failure on either
+        path: no restart, no quit, the app keeps running on the
+        old version. If the restart cannot be arranged, fall back
+        to the manual-restart message instead of quitting.
         """
+        if is_frozen():
+            info = self._exe_update_info or {}
+            if not info.get("download_url"):
+                QMessageBox.warning(
+                    self, "Aktualizácia zlyhala",
+                    "Najprv skontroluj aktualizácie.",
+                )
+                return
+            self._update_status.setText("Sťahujem aktualizáciu…")
+            self._update_button.setEnabled(False)
+            parent = self.parent()
+            if parent is not None and hasattr(parent, "start_exe_update"):
+                if parent.start_exe_update(
+                    info["download_url"],
+                    expected_size=info.get("asset_size"),
+                    status_label=self._update_status,
+                ):
+                    return
+            # Fallback: the main window could not start the
+            # download, so do NOT quit and do NOT download here.
+            self._update_status.setText("Aktualizácia sa nepodarila spustiť.")
+            self._update_button.setEnabled(True)
+            return
         result = run_update()
         if not result.get("success"):
             QMessageBox.warning(
@@ -833,7 +918,7 @@ class MainWindow(QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("CONVERTOR-APP v0.8.1")
+        self.setWindowTitle("CONVERTOR-APP v0.8.2")
         self.setMinimumSize(720, 700)
         self.setAcceptDrops(True)
         self._file: Path | None = None
@@ -846,6 +931,8 @@ class MainWindow(QMainWindow):
         self._log_lines: list[str] = []
         self._history_entries: list[str] = []
         self._last_output: Path | None = None
+        # Frozen .exe download thread (v0.8.2), if one is running.
+        self._exe_thread: _ExeDownloadThread | None = None
         # Loaded before any control is built, so the Output section
         # below can be initialised from the saved settings.
         self._settings: dict = load_settings()
@@ -864,7 +951,7 @@ class MainWindow(QMainWindow):
         subtitle.setObjectName("subtitle")
         title_box.addWidget(title)
         title_box.addWidget(subtitle)
-        version_badge = QLabel("v0.8.1")
+        version_badge = QLabel("v0.8.2")
         version_badge.setObjectName("versionBadge")
         self._update_notice = QPushButton("Aktualizácia k dispozícii")
         self._update_notice.setVisible(False)
@@ -1014,7 +1101,7 @@ class MainWindow(QMainWindow):
 
         self.setCentralWidget(root)
         self._apply_settings_to_controls()
-        self.log("CONVERTOR-APP v0.8.1 pripravená. Pretiahni súbor a klikni na Konvertovať.")
+        self.log("CONVERTOR-APP v0.8.2 pripravená. Pretiahni súbor a klikni na Konvertovať.")
         if self._settings.get("show_widget_on_start"):
             self._toggle_widget()
         # Automatic update check (v0.5): after the window shows,
@@ -1056,9 +1143,13 @@ class MainWindow(QMainWindow):
         dialog.exec()
 
     def _auto_update_check(self) -> None:
-        """Silent startup update check: notice only if available."""
+        """Silent startup update check: notice only if available.
+
+        Frozen .exe (v0.8.2): GitHub Releases, not git. Git runs:
+        the git check, exactly as before.
+        """
         try:
-            result = check_update()
+            result = check_exe_update() if is_frozen() else check_update()
         except Exception:
             return
         if result.get("status") == "available":
@@ -1074,6 +1165,94 @@ class MainWindow(QMainWindow):
                     "Pozri Nastavenia → Aktualizácie."
                 )
             self._update_notice.setVisible(True)
+
+    def start_exe_update(
+        self, download_url: str, expected_size=None, status_label=None
+    ) -> bool:
+        """Download the new .exe in a worker thread (v0.8.2).
+
+        The download runs off the GUI thread, so the window never
+        freezes. ``status_label`` (the Settings status line, when
+        the update was started from there) gets the progress; the
+        notice path passes None and gets a message box instead.
+        Returns False if a download is already running.
+        """
+        if self._exe_thread is not None and self._exe_thread.isRunning():
+            return False
+        self._exe_thread = _ExeDownloadThread(
+            download_url, expected_size, parent=self
+        )
+        self._exe_thread.progress.connect(
+            lambda pct: self._set_label_text(
+                status_label, f"Sťahujem aktualizáciu… {pct} %"
+            )
+        )
+        self._exe_thread.finished.connect(
+            lambda result: self._on_exe_download_finished(result, status_label)
+        )
+        self._exe_thread.start()
+        return True
+
+    @staticmethod
+    def _set_label_text(label, text: str) -> None:
+        """Set a label's text, silently ignoring a closed dialog."""
+        if label is None:
+            return
+        try:
+            label.setText(text)
+        except RuntimeError:
+            pass  # the Settings dialog was closed mid-download
+
+    def _on_exe_download_finished(self, result: dict, status_label=None) -> None:
+        """After the .exe download: swap + restart, or show the error.
+
+        Success: the helper swaps the staged file over the same
+        .exe and restarts it — the old ``spawn_restart()`` is NOT
+        used on this path. Failure: no restart, no quit, the app
+        keeps running on the old version (the staged temp file
+        was already deleted by the download itself).
+        """
+        self._exe_thread = None
+        if not result.get("success"):
+            message = result.get("message", "Sťahovanie aktualizácie zlyhalo.")
+            self._set_label_text(status_label, message)
+            if status_label is None:
+                QMessageBox.warning(self, "Aktualizácia zlyhala", message)
+            return
+        self._set_label_text(status_label, "Aktualizácia stiahnutá, reštartujem…")
+        staged = result.get("staged_path")
+        if staged and self.schedule_exe_restart_after_update(staged):
+            return
+        # Fallback: the helper could not be launched, so do NOT
+        # quit — the old .exe stays, the staged temp file is
+        # removed so no extra file is left behind.
+        cleanup_staged()
+        message = "Aktualizácia sa stiahla, ale reštart sa nepodaril. Skús to znova."
+        self._set_label_text(status_label, message)
+        if status_label is None:
+            QMessageBox.warning(self, "Aktualizácia zlyhala", message)
+
+    def schedule_exe_restart_after_update(self, staged_path) -> bool:
+        """Launch the swap helper and quit this one after ~500 ms.
+
+        Returns True only if the helper was actually launched.
+        Returns False — and quits nothing — when the helper
+        cannot be launched. The helper waits for us to exit,
+        moves the staged file over the same .exe, and starts
+        the new .exe itself. The delay keeps the "reštartujem…"
+        status visible before the old window closes.
+        """
+        if not schedule_exe_restart(staged=Path(staged_path)):
+            self.log(
+                "Reštart sa nepodaril — reštartuj appku ručne, "
+                "aby sa nová verzia načítala."
+            )
+            return False
+        self.log("Aktualizácia stiahnutá, reštartujem…")
+        app = QApplication.instance()
+        if app is not None:
+            QTimer.singleShot(500, app.quit)
+        return True
 
     def schedule_restart_after_update(self) -> bool:
         """Spawn the new app process and quit this one after ~500 ms.
@@ -1097,7 +1276,32 @@ class MainWindow(QMainWindow):
         return True
 
     def _run_update_from_notice(self) -> None:
-        """Update from the top-row notice, then auto-restart (v0.5.2)."""
+        """Update from the top-row notice, then auto-restart (v0.5.2).
+
+        Frozen .exe (v0.8.2): re-check GitHub Releases, download
+        the new .exe in a worker thread, swap it in place and
+        restart. Git run: git pull, then auto-restart as before.
+        """
+        if is_frozen():
+            try:
+                result = check_exe_update()
+            except Exception:
+                result = {"status": "offline"}
+            if result.get("status") != "available" or not result.get("download_url"):
+                QMessageBox.information(
+                    self, "Aktualizácia",
+                    result.get("message", "Kontrola sa nepodarila.")
+                    if result.get("status") != "available"
+                    else "Nie je k dispozícii žiadna aktualizácia.",
+                )
+                return
+            self._update_notice.setVisible(False)
+            self.log("Sťahujem aktualizáciu…")
+            self.start_exe_update(
+                result["download_url"],
+                expected_size=result.get("asset_size"),
+            )
+            return
         result = run_update()
         if not result.get("success"):
             QMessageBox.warning(

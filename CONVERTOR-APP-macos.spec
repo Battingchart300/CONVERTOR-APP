@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller build for CONVERTOR-APP (v0.8.1) — macOS.
+"""PyInstaller build for CONVERTOR-APP (v0.8.2) — macOS.
 
 One CONVERTOR-APP.app bundle, no console window: double-click and
 the GUI opens. Run on a Mac with:
