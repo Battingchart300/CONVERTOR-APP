@@ -1,5 +1,7 @@
 # CONVERTOR-APP — v0.8.2
 
+![version](https://img.shields.io/badge/version-0.8.2-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![offline](https://img.shields.io/badge/offline-yes-lightgrey)
+
 Local desktop file converter for Windows. Pick a file, get only the conversions that fit it, and save a new file — the original is never overwritten.
 
 No upload, no account, no keys, no telemetry. Everything runs locally.
@@ -78,3 +80,13 @@ beaver/
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+## Why this exists
+
+Online file converters ask you to upload private documents to a stranger's server. CONVERTOR-APP does the same job locally: pick a file, see only the conversions that fit it, save a new file. The original is never overwritten.
+
+**Design choices:** local desktop app, no account, no keys, no telemetry. The conversion list is filtered by the actual file type instead of showing every format to everyone.
+
+**Hardest part:** keeping a large bundled converter reliable as a single downloadable app, including in-place updates that swap the executable safely.
+
+Made by PTS6845 — https://battingchart300.github.io/
