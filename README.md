@@ -2,7 +2,7 @@
 
 ![version](https://img.shields.io/badge/version-0.8.2-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![offline](https://img.shields.io/badge/offline-yes-lightgrey)
 
-Local desktop file converter for Windows. Pick a file, get only the conversions that fit it, and save a new file — the original is never overwritten.
+Local desktop file converter for Windows and Mac (Apple Silicon). Pick a file, get only the conversions that fit it, and save a new file — the original is never overwritten.
 
 No upload, no account, no keys, no telemetry. Everything runs locally.
 
@@ -12,9 +12,9 @@ No upload, no account, no keys, no telemetry. Everything runs locally.
 
 ![CONVERTOR-APP v0.8.0 — Nastavenia: výstup, vzhľad (témy) a Log a história](screenshot-nastavenia.png)
 
-## Stiahnutie (Windows)
+## Stiahnutie (Windows / Mac)
 
-Najjednoduchšie: stiahni **CONVERTOR-APP.exe** z [Releases](https://github.com/Battingchart300/CONVERTOR-APP/releases) a dvakrát naň klikni. Nič sa neinštaluje, Python netreba, žiadny .zip.
+Najjednoduchšie: stiahni **CONVERTOR-APP.exe** (Windows) alebo **CONVERTOR-APP-macos.zip** (Mac, Apple Silicon) z [Releases](https://github.com/Battingchart300/CONVERTOR-APP/releases). Na Windowse stačí dvakrát kliknúť, nič sa neinštaluje a Python netreba.
 
 > Pri prvom spustení môže Windows ukázať varovanie SmartScreen, pretože .exe nie je digitálne podpísaný. Klikni na „Ďalšie informácie" → „Spustiť aj tak". Súbor sa stavia automaticky z tohto repozitára cez GitHub Actions, nič iné v ňom nie je.
 
