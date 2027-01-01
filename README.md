@@ -1,6 +1,6 @@
-# CONVERTOR-APP — v0.8.2
+# CONVERTOR-APP — v0.8.3
 
-![version](https://img.shields.io/badge/version-0.8.2-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![offline](https://img.shields.io/badge/offline-yes-lightgrey)
+![version](https://img.shields.io/badge/version-0.8.3-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![offline](https://img.shields.io/badge/offline-yes-lightgrey)
 
 Local desktop file converter for Windows and Mac (Apple Silicon). Pick a file, get only the conversions that fit it, and save a new file — the original is never overwritten.
 
@@ -32,6 +32,8 @@ Najjednoduchšie: stiahni **CONVERTOR-APP.exe** (Windows) alebo **CONVERTOR-APP-
 | Text / CSV / HTML | → Markdown, → PDF |
 | LibreOffice (.odt / .ods / .odp) | → Markdown, → PDF / CSV |
 | Pasted text | Save as .md / .txt / .pdf, or copy to clipboard |
+
+New in v0.8.3: an optional watermark. It is **off by default** — a converted image never gets one by itself. Turn on „Pridať vodoznak“ in Settings → Obrázky and image conversions (PNG / JPG / WEBP / compress / white background) add a small „Made by PTS6845“ in the corner; strip-metadata copies always stay clean.
 
 Plus: batch conversion (many files, grouped by type), session history, configurable output folder, and an update check that restarts the app itself after a successful update (v0.5.2). The .exe updates itself in place (v0.8.2): it downloads the new version and swaps it over the same .exe file — no second .exe, nothing deleted, settings untouched. The Python/git run still updates with `git pull`.
 

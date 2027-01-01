@@ -79,8 +79,11 @@ from PySide6.QtWidgets import (
 from .actions import (
     ACTION_DESCRIPTIONS,
     actions_for_file,
+    add_white_background,
     compress_image,
     convert_to_jpg,
+    convert_to_png,
+    convert_to_webp,
     default_output_for,
     default_text_dir,
     default_text_filename,
@@ -447,6 +450,13 @@ class SettingsDialog(QDialog):
         comp_row.addWidget(self._compress_spin)
         comp_row.addStretch(1)
         images_layout.addLayout(comp_row)
+        # Watermark is opt-in (v0.8.3): default OFF, a converted
+        # image never gets one by itself.
+        self._watermark_checkbox = QCheckBox(
+            "Pridať vodoznak „Made by PTS6845“ do obrázkov "
+            "(predvolene vypnuté)"
+        )
+        images_layout.addWidget(self._watermark_checkbox)
         layout.addWidget(images_box)
 
         # --- Vzhľad (v0.8) ------------------------------------------
@@ -539,6 +549,7 @@ class SettingsDialog(QDialog):
             self._compress_spin.setValue(int(settings.get("compress_quality", 70)))
         except (TypeError, ValueError):
             self._compress_spin.setValue(70)
+        self._watermark_checkbox.setChecked(bool(settings.get("watermark")))
         theme = str(settings.get("theme") or DEFAULT_THEME)
         index = self._theme_combo.findData(theme)
         self._theme_combo.setCurrentIndex(index if index >= 0 else 0)
@@ -687,6 +698,7 @@ class SettingsDialog(QDialog):
             "show_widget_on_start": self._widget_checkbox.isChecked(),
             "jpg_quality": self._jpg_spin.value(),
             "compress_quality": self._compress_spin.value(),
+            "watermark": self._watermark_checkbox.isChecked(),
             "theme": self._theme_combo.currentData() or DEFAULT_THEME,
         }
         super().accept()
@@ -918,7 +930,7 @@ class MainWindow(QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("CONVERTOR-APP v0.8.2")
+        self.setWindowTitle("CONVERTOR-APP v0.8.3")
         self.setMinimumSize(720, 700)
         self.setAcceptDrops(True)
         self._file: Path | None = None
@@ -951,7 +963,7 @@ class MainWindow(QMainWindow):
         subtitle.setObjectName("subtitle")
         title_box.addWidget(title)
         title_box.addWidget(subtitle)
-        version_badge = QLabel("v0.8.2")
+        version_badge = QLabel("v0.8.3")
         version_badge.setObjectName("versionBadge")
         self._update_notice = QPushButton("Aktualizácia k dispozícii")
         self._update_notice.setVisible(False)
@@ -1101,7 +1113,7 @@ class MainWindow(QMainWindow):
 
         self.setCentralWidget(root)
         self._apply_settings_to_controls()
-        self.log("CONVERTOR-APP v0.8.2 pripravená. Pretiahni súbor a klikni na Konvertovať.")
+        self.log("CONVERTOR-APP v0.8.3 pripravená. Pretiahni súbor a klikni na Konvertovať.")
         if self._settings.get("show_widget_on_start"):
             self._toggle_widget()
         # Automatic update check (v0.5): after the window shows,
@@ -1482,17 +1494,28 @@ class MainWindow(QMainWindow):
 
     # -- actions -----------------------------------------------------------
     def _action_kwargs(self, func) -> dict:
-        """Quality settings for image actions (v0.5); {} otherwise."""
+        """Quality settings for image actions (v0.5); {} otherwise.
+
+        v0.8.3: the opt-in watermark toggle (default off) rides
+        along for every image conversion that supports it.
+        Strip-metadata deliberately never gets one — a clean
+        copy stays clean.
+        """
+        watermark = bool(self._settings.get("watermark"))
         if func is convert_to_jpg:
             try:
-                return {"jpg_quality": int(self._settings.get("jpg_quality", 92))}
+                quality = int(self._settings.get("jpg_quality", 92))
             except (TypeError, ValueError):
-                return {"jpg_quality": 92}
+                quality = 92
+            return {"jpg_quality": quality, "watermark": watermark}
         if func is compress_image:
             try:
-                return {"compress_quality": int(self._settings.get("compress_quality", 70))}
+                quality = int(self._settings.get("compress_quality", 70))
             except (TypeError, ValueError):
-                return {"compress_quality": 70}
+                quality = 70
+            return {"compress_quality": quality, "watermark": watermark}
+        if func in (convert_to_png, convert_to_webp, add_white_background):
+            return {"watermark": watermark}
         return {}
 
     def _prompt_action_options(self, func, target_file) -> dict | None:

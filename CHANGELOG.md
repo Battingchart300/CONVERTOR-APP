@@ -2,9 +2,9 @@
 
 Full version history, moved here from README.md on 2026-11-08 so the README stays short and portfolio-ready. Nothing below was rewritten — it is the v0.5.2 README as it stood.
 
-## v0.8.3 (plánované)
+## v0.8.3 — vodoznak len ako opt-in
 
-Vodoznak len ako opt-in: defaultne VYPNUTÝ, do PNG ani iného obrázka sa nikdy nepridáva sám. Pri konverzii obrázka sa appka spýta, či s vodoznakom alebo bez, alebo sa to nastaví prepínačom v Nastaveniach. (Rozhodnutie 9.12.2026.)
+Vodoznak je defaultne VYPNUTÝ a do PNG ani iného obrázka sa nikdy nepridáva sám. Zapína sa prepínačom v Nastaveniach (Obrázky → „Pridať vodoznak ‚Made by PTS6845‘ do obrázkov“); vtedy ho dostanú konverzie PNG / JPG / WEBP, kompresia a biele pozadie, malý v pravom dolnom rohu. Čistenie metadát (strip) vodoznak nikdy nepridáva — čistá kópia ostáva čistá. (Rozhodnutie 9.12.2026, postavené 1.1.2027.)
 
 ## v0.8.2 — .exe sa aktualizuje sám, na mieste
 

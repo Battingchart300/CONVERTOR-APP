@@ -56,6 +56,7 @@ def default_settings() -> dict:
         "jpg_quality": 92,
         "compress_quality": 70,
         "theme": "default",
+        "watermark": False,
     }
 
 
@@ -98,6 +99,9 @@ def _sanitise(raw: object) -> dict:
             settings[key] = max(10, min(int(value), 100))
         except (TypeError, ValueError):
             pass
+    watermark = raw.get("watermark")
+    if isinstance(watermark, bool):
+        settings["watermark"] = watermark
     theme = raw.get("theme")
     if isinstance(theme, str) and theme in ("default", "blue", "light"):
         settings["theme"] = theme

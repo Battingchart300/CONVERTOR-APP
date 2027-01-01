@@ -16,7 +16,7 @@ import re
 from datetime import date
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 
 
 def _unique_output(
@@ -80,15 +80,56 @@ def _open_image(path: Path) -> Image.Image:
         raise ValueError(f"Not a readable image file: {path.name}") from exc
     return image
 
+WATERMARK_TEXT = "Made by PTS6845"
+
+
+def _with_watermark(image: Image.Image) -> Image.Image:
+    """Copy of ``image`` with a small watermark, bottom-right (v0.8.3).
+
+    Opt-in only: callers pass ``watermark=True`` solely when the
+    user turned it on in Settings (default OFF), so a converted
+    image never gets a watermark by itself. Text sits on a
+    semi-transparent dark strip so it stays readable on light
+    and dark photos alike.
+    """
+    base = image.convert("RGBA")
+    width, height = base.size
+    font_size = max(12, min(width, height) // 28)
+    try:
+        font = ImageFont.load_default(size=font_size)
+    except TypeError:  # very old Pillow: fixed-size default font
+        font = ImageFont.load_default()
+    overlay = Image.new("RGBA", base.size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+    bbox = draw.textbbox((0, 0), WATERMARK_TEXT, font=font)
+    text_w, text_h = bbox[2] - bbox[0], bbox[3] - bbox[1]
+    pad = max(4, font_size // 3)
+    x = max(0, width - text_w - 2 * pad)
+    y = max(0, height - text_h - 2 * pad)
+    draw.rectangle(
+        [x, y, width, height], fill=(0, 0, 0, 110)
+    )
+    draw.text(
+        (x + pad - bbox[0], y + pad - bbox[1]),
+        WATERMARK_TEXT, font=font, fill=(255, 255, 255, 220),
+    )
+    return Image.alpha_composite(base, overlay)
+
 
 def convert_to_png(
-    source: str | os.PathLike, output_dir=None, output_path=None
+    source: str | os.PathLike, output_dir=None, output_path=None,
+    watermark=False,
 ) -> Path:
-    """Convert an image to PNG (default: next to the original)."""
+    """Convert an image to PNG (default: next to the original).
+
+    ``watermark`` is opt-in (v0.8.3, default off): only a True
+    from the Settings toggle adds the small PTS6845 watermark.
+    """
     original = Path(source)
     image = _open_image(original)
     target = _resolve_target(original, "_converted", "png", output_dir, output_path)
-    image.convert("RGBA").save(target, format="PNG")
+    out = _with_watermark(image) if watermark else image.convert("RGBA")
+    out.save(target, format="PNG")
     return target
 
 
@@ -102,13 +143,14 @@ def _clamp_quality(value, default: int) -> int:
 
 def convert_to_jpg(
     source: str | os.PathLike, output_dir=None, output_path=None,
-    jpg_quality=92,
+    jpg_quality=92, watermark=False,
 ) -> Path:
     """Convert an image to JPG (default quality 92; next to original)."""
     original = Path(source)
     image = _open_image(original)
     target = _resolve_target(original, "_converted", "jpg", output_dir, output_path)
-    image.convert("RGB").save(
+    out = _with_watermark(image) if watermark else image
+    out.convert("RGB").save(
         target, format="JPEG", quality=_clamp_quality(jpg_quality, 92)
     )
     return target
@@ -116,7 +158,7 @@ def convert_to_jpg(
 
 def compress_image(
     source: str | os.PathLike, output_dir=None, output_path=None,
-    compress_quality=70,
+    compress_quality=70, watermark=False,
 ) -> Path:
     """Save a smaller version of the image (default: next to original).
 
@@ -128,24 +170,27 @@ def compress_image(
     image = _open_image(original)
     extension = _image_extension(original)
     target = _resolve_target(original, "_compressed", extension, output_dir, output_path)
+    out = _with_watermark(image) if watermark else image
     if extension == "jpg":
-        image.convert("RGB").save(
+        out.convert("RGB").save(
             target, format="JPEG",
             quality=_clamp_quality(compress_quality, 70), optimize=True,
         )
     else:
-        image.save(target, optimize=True)
+        out.save(target, optimize=True)
     return target
 
 
 def convert_to_webp(
-    source: str | os.PathLike, output_dir=None, output_path=None
+    source: str | os.PathLike, output_dir=None, output_path=None,
+    watermark=False,
 ) -> Path:
     """Convert an image to WEBP (quality 90; next to original)."""
     original = Path(source)
     image = _open_image(original)
     target = _resolve_target(original, "_converted", "webp", output_dir, output_path)
-    image.convert("RGB").save(target, format="WEBP", quality=90)
+    out = _with_watermark(image) if watermark else image
+    out.convert("RGB").save(target, format="WEBP", quality=90)
     return target
 
 
@@ -192,7 +237,8 @@ def strip_metadata(
 
 
 def add_white_background(
-    source: str | os.PathLike, output_dir=None, output_path=None
+    source: str | os.PathLike, output_dir=None, output_path=None,
+    watermark=False,
 ) -> Path:
     """Composite a (possibly transparent) image onto white.
 
@@ -208,9 +254,12 @@ def add_white_background(
         rgba = image.convert("RGBA")
         background = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
         background.alpha_composite(rgba)
-        background.convert("RGB").save(target, format="PNG")
+        out = background
     else:
-        image.convert("RGB").save(target, format="PNG")
+        out = image
+    if watermark:
+        out = _with_watermark(out)
+    out.convert("RGB").save(target, format="PNG")
     return target
 
 
